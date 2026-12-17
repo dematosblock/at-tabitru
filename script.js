@@ -1,7 +1,3 @@
-const CLIENT_ID = "COLE_SEU_CLIENT_ID_AQUI";
-const REDIRECT_URI = window.location.origin + window.location.pathname;
-
-
 function getSemanaAtual() {
     const hoje = new Date();
     const dia = hoje.getDay() || 7;
@@ -85,7 +81,6 @@ function tocarSom() {
     });
 }
 document.getElementById('testarBtn').onclick = tocarSom;
-
 setInterval(() => {
     const agora = new Date();
     const m = agora.getMinutes(), s = agora.getSeconds();
@@ -211,7 +206,6 @@ document.getElementById('resgatarBtn').onclick = () => {
     }
     alert("❌ Código inválido!");
 };
-
 document.getElementById('gerarBackupBtn').onclick = () => {
     const dados = btoa(JSON.stringify({ a: apelido, t: tagUnica, m: min, h: totalHistorico, r: recordeSemanal, c: chec, p: pacotes, col: colecao }));
     navigator.clipboard.writeText(dados);
@@ -229,6 +223,7 @@ document.getElementById('restaurarBackupBtn').onclick = () => {
         alert(`✅ Bem-vindo(a) de volta, ${apelido}! Progresso restaurado!`);
     } catch (e) { alert("❌ Passaporte inválido!"); }
 };
+
 function upPlacar() {
     if (min > recordeSemanal) recordeSemanal = min;
     document.getElementById('minPlacar').textContent = min;
@@ -286,10 +281,10 @@ document.getElementById('shareBtn').onclick = () => {
 
 let streamMidia = null;
 let audioCtxMonitor = null;
-let loopMonitor = null;
+let workerMonitor = null;
 
 function encerrarVigilia() {
-    clearInterval(loopMonitor);
+    if (workerMonitor) { workerMonitor.terminate(); workerMonitor = null; }
     if (streamMidia) { streamMidia.getTracks().forEach(t => t.stop()); streamMidia = null; }
     if (audioCtxMonitor) { audioCtxMonitor.close(); audioCtxMonitor = null; }
     document.getElementById('pararVigiliaBtn').style.display = 'none';
@@ -303,39 +298,45 @@ function iniciarAnaliseDeSom(stream, modoTexto) {
     const fonte = audioCtxMonitor.createMediaStreamSource(stream);
     const analisador = audioCtxMonitor.createAnalyser();
     analisador.fftSize = 256;
+    analisador.smoothingTimeConstant = 0.1;
     fonte.connect(analisador);
     const dadosSom = new Uint8Array(analisador.frequencyBinCount);
 
-    let segundosSilencio = 0;
-    let segundosAtivos = 0;
-    let jaApitou = false;
+    let inicioSilencio = null;
+    let ultimoApito = 0;
+    let ultimoMinuto = Date.now();
     document.getElementById('pararVigiliaBtn').style.display = 'block';
 
-    loopMonitor = setInterval(() => {
+    const blobWorker = new Blob([`setInterval(() => postMessage(1), 250);`], { type: 'application/javascript' });
+    workerMonitor = new Worker(URL.createObjectURL(blobWorker));
+
+    workerMonitor.onmessage = () => {
         analisador.getByteFrequencyData(dadosSom);
         const volumeMedio = dadosSom.reduce((a, b) => a + b, 0) / dadosSom.length;
+        const agora = Date.now();
 
-        if (volumeMedio > 3) {
-            segundosSilencio = 0;
-            jaApitou = false;
-            segundosAtivos++;
-            document.getElementById('monitorStatus').textContent = `Status: 🎵 Som detectado (${modoTexto}) • Contando stream...`;
-            if (segundosAtivos >= 60) {
+        if (volumeMedio > 1.5) {
+            inicioSilencio = null;
+            ultimoApito = 0;
+            document.getElementById('monitorStatus').textContent = `Status: 🎵 Som ativo (${modoTexto}) • Contando stream...`;
+            if (agora - ultimoMinuto >= 60000) {
                 min++;
                 totalHistorico++;
-                segundosAtivos = 0;
+                ultimoMinuto = agora;
                 upPlacar();
             }
         } else {
-            segundosSilencio++;
-            document.getElementById('monitorStatus').textContent = `Status: ⏸️ Silêncio (${segundosSilencio}s)...`;
-            if (segundosSilencio >= 5 && !jaApitou) {
-                jaApitou = true;
+            if (!inicioSilencio) inicioSilencio = agora;
+            const segSilencio = ((agora - inicioSilencio) / 1000).toFixed(1);
+            document.getElementById('monitorStatus').textContent = `Status: ⏸️ Silêncio (${segSilencio}s)...`;
+            
+            if (agora - inicioSilencio >= 1500 && agora - ultimoApito >= 12000) {
+                ultimoApito = agora;
                 tocarSom();
                 document.getElementById('monitorStatus').textContent = 'Status: 🚨 PAUSADO! Aperte o play!';
             }
         }
-    }, 1000);
+    };
 
     stream.getTracks()[0].onended = encerrarVigilia;
 }
