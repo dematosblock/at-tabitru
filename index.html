@@ -8,10 +8,17 @@
 * { box-sizing: border-box; }
 body { font-family: 'Segoe UI', sans-serif; background: linear-gradient(rgba(18,9,28,0.35), rgba(18,9,28,0.75)), url('foto.jpg'); background-size: cover; background-position: center top; background-attachment: fixed; color: #fff; text-align: center; padding: 20px 15px; margin: 0; min-height: 100vh; }
 .container { max-width: 460px; margin: 0 auto; width: 100%; }
-.header { padding-bottom: 150px; }
+.header { padding-bottom: 130px; }
 .badge { background: rgba(60,9,108,0.85); color: #e0aaff; padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: bold; border: 1px solid #9d4edd; display: inline-block; }
 h1 { margin: 10px 0 4px; font-size: clamp(2.1em, 5vw, 2.6em); color: #fff; text-shadow: 0 2px 8px #000, 0 0 20px rgba(157,78,221,1); }
 .subtitle { color: #f3d5ff; font-size: 15px; font-weight: 600; margin: 0; text-shadow: 0 2px 6px #000; }
+
+.tabs-nav { display: flex; gap: 8px; margin: 12px 0 18px; position: sticky; top: 10px; z-index: 50; background: rgba(18,9,28,0.85); padding: 6px; border-radius: 30px; border: 1px solid rgba(199,125,255,0.6); backdrop-filter: blur(8px); }
+.tab-btn { flex: 1; margin-top: 0; padding: 10px 12px; border-radius: 24px; font-size: 13px; background: transparent; border: none; color: #e0aaff; transition: 0.25s; }
+.tab-btn.active { background: linear-gradient(90deg, #7b2cbf, #9d4edd); color: #fff; box-shadow: 0 0 12px rgba(157,78,221,0.7); }
+.tab-content { display: none; }
+.tab-content.active { display: block; }
+
 .card { background: rgba(18,9,28,0.48); border-radius: 18px; padding: 20px; margin: 16px 0; border: 1.5px solid rgba(199,125,255,0.65); box-shadow: 0 4px 20px rgba(0,0,0,0.45); text-shadow: 0 1px 4px #000; }
 .card h3 { margin-top: 0; color: #fff; }
 button { background: linear-gradient(90deg, rgba(123,44,191,0.92), rgba(157,78,221,0.92)); color: #fff; border: 1px solid #e0aaff; padding: 12px 18px; border-radius: 25px; font-size: 14px; cursor: pointer; font-weight: bold; margin-top: 10px; width: 100%; }
@@ -30,13 +37,16 @@ button { background: linear-gradient(90deg, rgba(123,44,191,0.92), rgba(157,78,2
 .degrau.bronze { height: 80px; }
 .degrau span { font-size: 20px; }
 .degrau strong { font-size: 10px; line-height: 1.2; }
+
 .album-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.album-grid:empty::after { content: "✨ Abra seu primeiro pacote acima para revelar photocards secretos!"; grid-column: span 3; padding: 22px 10px; color: #e0aaff; font-size: 13px; background: rgba(15,8,26,0.5); border-radius: 12px; border: 1px dashed rgba(199,125,255,0.5); }
 .photocard { background: linear-gradient(145deg, rgba(43,18,76,0.85), rgba(20,8,36,0.9)); border: 1.5px solid #9d4edd; border-radius: 10px; padding: 8px 5px; font-size: 11px; position: relative; }
 .photocard.raro { border-color: #ffd700; box-shadow: 0 0 12px rgba(255,215,0,0.5); }
 .photocard.supremo { grid-column: span 3; border: 2px solid #00f5d4; background: linear-gradient(135deg, #240046, #3c096c, #0077b6); box-shadow: 0 0 18px rgba(0,245,212,0.6); padding: 12px; }
-.photocard.bloqueado { opacity: 0.4; filter: grayscale(1); }
+.photocard.bloqueado { display: none !important; }
 .photocard .emoji { font-size: 26px; display: block; margin-bottom: 4px; }
 .photocard .qtd { position: absolute; top: 4px; right: 6px; background: #9d4edd; border-radius: 10px; padding: 1px 6px; font-size: 10px; font-weight: bold; }
+
 .placar { display: flex; justify-content: space-around; background: rgba(15,8,26,0.55); padding: 10px; border-radius: 12px; margin: 10px 0; border: 1px solid rgba(199,125,255,0.4); }
 .placar span { display: block; font-size: 19px; font-weight: bold; }
 .placar small { font-size: 10px; color: #e0aaff; }
@@ -56,7 +66,6 @@ footer { margin-top: 30px; font-size: 13px; font-weight: bold; }
     .face-frente img { width: 100% !important; height: 100% !important; object-fit: cover !important; }
     .face-verso { background: linear-gradient(135deg, #240046, #5a189a) !important; color: #fff !important; padding: 12px !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
 }
-
 </style>
 </head>
 <body>
@@ -68,98 +77,114 @@ footer { margin-top: 30px; font-size: 13px; font-weight: bold; }
     </div>
     <audio id="vozTabitru" src="tabitru.mp3" preload="auto"></audio>
 
-    <div class="card">
-        <h3>🎧 Monitor Oficial de Pausa</h3>
-        <p style="font-size:13px;">Conecte seu Spotify para o Tabitru apitar na hora se a música pausar.</p>
-        <button id="spotifyBtn" class="btn-spotify">Conectar com Spotify</button>
-        <div id="spotifyStatus" class="status">Status: Aguardando conexão</div>
+    <div class="tabs-nav">
+        <button type="button" class="tab-btn active" onclick="trocarAba('abaStream', this)">🎧 Guardião & Stream</button>
+        <button type="button" class="tab-btn" onclick="trocarAba('abaAlbum', this)">🃏 Meu Álbum</button>
     </div>
+    <div id="abaStream" class="tab-content active">
+        <div class="card">
+            <h3>🎧 Monitor Oficial de Pausa</h3>
+            <p style="font-size:13px;">Conecte seu Spotify para o Tabitru apitar na hora se a música pausar.</p>
+            <button id="spotifyBtn" class="btn-spotify">Conectar com Spotify</button>
+            <div id="spotifyStatus" class="status">Status: Aguardando conexão</div>
+        </div>
 
-    <div class="card">
-        <h3>⏱️ Partida de Stream (Mutirão)</h3>
-        <p style="font-size:12px;color:#e0aaff;">Próximo apito inicial sincronizado com o fandom:</p>
-        <div id="mutiraoTimer" class="mutirao-timer">00:00</div>
-        <div id="mutiraoMsg" class="status" style="font-size:12px;">Prepare sua playlist sem modo aleatório!</div>
-    </div>
+        <div class="card">
+            <h3>⏱️ Partida de Stream (Mutirão)</h3>
+            <p style="font-size:12px;color:#e0aaff;">Próximo apito inicial sincronizado com o fandom:</p>
+            <div id="mutiraoTimer" class="mutirao-timer">00:00</div>
+            <div id="mutiraoMsg" class="status" style="font-size:12px;">Prepare sua playlist sem modo aleatório!</div>
+        </div>
 
-    <div class="card">
-        <h3>🏅 Ranking Semanal do Tabitru</h3>
-        <p style="font-size:12px;color:#e0aaff;margin-top:-5px;">Ciclo semanal (reinicia toda segunda). Suba até o Top 3!</p>
-        <div class="podio" id="podioContainer"></div>
-        <div id="listaRanking" style="margin-top:12px;text-align:left;font-size:13px;"></div>
-        <button id="gerarMinutosBtn" class="btn-sec">📤 Copiar meus Minutos da Semana</button>
-        <div class="input-row">
-            <input type="text" id="rivalInput" placeholder="Colar código de minutos de outra ARMY">
-            <button id="addRivalBtn">Adicionar</button>
+        <div class="card">
+            <h3>🏅 Ranking Semanal do Tabitru</h3>
+            <p style="font-size:12px;color:#e0aaff;margin-top:-5px;">Ciclo semanal (reinicia toda segunda). Suba até o Top 3!</p>
+            <div class="podio" id="podioContainer"></div>
+            <div id="listaRanking" style="margin-top:12px;text-align:left;font-size:13px;"></div>
+            <button id="gerarMinutosBtn" class="btn-sec">📤 Copiar meus Minutos da Semana</button>
+            <div class="input-row">
+                <input type="text" id="rivalInput" placeholder="Colar código de minutos de outra ARMY">
+                <button id="addRivalBtn">Adicionar</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <h3>📈 Minha Evolução & Charts</h3>
+            <div class="placar">
+                <div><span id="streamsValidos">0</span><small>Streams Válidos</small></div>
+                <div><span id="totalHistorico">0</span><small>Minutos Totais</small></div>
+                <div><span id="recordeSemanal">0</span><small>Recorde Semanal</small></div>
+            </div>
+            <p style="font-size:12px;color:#e0aaff;margin:8px 0;">✨ Cada 3 min sem pausa = <strong>1 stream limpo</strong> contabilizado para os charts!</p>
+            <a href="https://spotify.com" target="_blank" style="text-decoration:none;"><button type="button" class="btn-sec">📊 Ver Charts Oficiais do Spotify</button></a>
+        </div>
+
+        <div class="card">
+            <h3>🏆 Súmula & Passaporte</h3>
+            <div class="input-row" style="margin-bottom:10px;">
+                <input type="text" id="apelidoInput" placeholder="Seu apelido ou @army">
+                <button id="salvarApelidoBtn">Salvar @</button>
+            </div>
+            <div id="patenteTexto" style="color:#f3d5ff;font-weight:bold;">Patente: Trainee de Stream 🌱</div>
+            <div class="placar">
+                <div><span id="minPlacar">0</span><small>Minutos (Semana)</small></div>
+                <div><span id="checPlacar">0</span><small>Checagens</small></div>
+            </div>
+            <button id="wakeBtn">Ativar Modo Tela Acesa</button>
+            <div id="statusWake" class="status">Tela: Normal</div>
+            <button id="timerBtn" class="btn-sec">Iniciar Lembrete Manual (30 min)</button>
+            <button id="testarBtn" class="btn-sec">🔊 Testar Voz do Tabitru</button>
+
+            <div id="timerDisplay" class="status">Apito manual em espera</div>
+            <button id="shareBtn" style="margin-top:12px;">📲 Compartilhar Súmula & Pódio</button>
+            <hr style="border-color:rgba(199,125,255,0.3);margin:15px 0;">
+            <p style="font-size:12px;color:#e0aaff;">Vai trocar de celular? Salve seu Passaporte de Backup:</p>
+            <button id="gerarBackupBtn" class="btn-sec">💾 Copiar Passaporte de Backup</button>
+            <div class="input-row">
+                <input type="text" id="backupInput" placeholder="Colar Passaporte salvo">
+                <button id="restaurarBackupBtn">Restaurar</button>
+            </div>
+        </div>
+
+        <div class="card checklist">
+            <h3>📋 Regras de Jogo (Anti-Filtro)</h3>
+            <label><input type="checkbox" class="regra"> Volume do app acima de 50%</label>
+            <label><input type="checkbox" class="regra"> Modo Aleatório (modo aleatório) DESATIVADO</label>
+            <label><input type="checkbox" class="regra"> Repetir (Loop) DESATIVADO</label>
+            <label><input type="checkbox" class="regra"> Sem VPN ativada</label>
+            <label><input type="checkbox" class="regra"> Interagindo como humano (sem bots)</label>
         </div>
     </div>
-    <div class="card">
-        <h3>📈 Minha Evolução & Charts</h3>
-        <div class="placar">
-            <div><span id="streamsValidos">0</span><small>Streams Válidos</small></div>
-            <div><span id="totalHistorico">0</span><small>Minutos Totais</small></div>
-            <div><span id="recordeSemanal">0</span><small>Recorde Semanal</small></div>
-        </div>
-        <p style="font-size:12px;color:#e0aaff;margin:8px 0;">✨ Cada 3 min sem pausa = <strong>1 stream limpo</strong> contabilizado para os charts!</p>
-        <a href="https://charts.spotify.com" target="_blank" style="text-decoration:none;"><button type="button" class="btn-sec">📊 Ver Charts Oficiais do Spotify</button></a>
-    </div>
 
-    <div class="card">
-        <h3>🃏 Álbum de Photocards</h3>
-        <div class="status">🎁 Pacotes disponíveis: <span id="pacotesQtd">1</span></div>
-        <button id="abrirPacoteBtn">✨ Abrir Pacote de Photocard</button>
-        <div id="resultadoCard" class="status" style="color:#ffd700;"></div>
-        <div id="albumGrid" class="album-grid"></div>
-        <button id="imprimirBtn" class="btn-ouro">🖨️ Imprimir Cards (Frente e Verso)</button>
-        <select id="selectTroca" style="width:100%;padding:9px;border-radius:20px;border:1px solid #c77dff;background:rgba(15,8,26,0.85);color:#fff;margin-top:10px;text-align:center;font-size:13px;"></select>
-<button id="gerarTrocaBtn" class="btn-sec">🔄 Enviar Card Selecionado (Gerar Código)</button> 
-<div class="input-row">
-
-            <input type="text" id="codigoInput" placeholder="Colar código de troca">
-            <button id="resgatarBtn">Resgatar</button>
+    <div id="abaAlbum" class="tab-content">
+        <div class="card">
+            <h3>🃏 Álbum de Photocards</h3>
+            <div class="status">🎁 Pacotes disponíveis: <span id="pacotesQtd">1</span></div>
+            <button id="abrirPacoteBtn">✨ Abrir Pacote de Photocard</button>
+            <div id="resultadoCard" class="status" style="color:#ffd700;"></div>
+            <div id="albumGrid" class="album-grid"></div>
+            <button id="imprimirBtn" class="btn-ouro">🖨️ Imprimir Cards (Frente e Verso)</button>
+            <select id="selectTroca" style="width:100%;padding:9px;border-radius:20px;border:1px solid #c77dff;background:rgba(15,8,26,0.85);color:#fff;margin-top:10px;text-align:center;font-size:13px;"></select>
+            <button id="gerarTrocaBtn" class="btn-sec">🔄 Enviar Card Selecionado (Gerar Código)</button>
+            <div class="input-row">
+                <input type="text" id="codigoInput" placeholder="Colar código de troca">
+                <button id="resgatarBtn">Resgatar</button>
+            </div>
         </div>
-    </div>
-
-    <div class="card">
-        <h3>🏆 Súmula & Passaporte</h3>
-        <div class="input-row" style="margin-bottom:10px;">
-            <input type="text" id="apelidoInput" placeholder="Seu apelido ou @army">
-            <button id="salvarApelidoBtn">Salvar @</button>
-        </div>
-        <div id="patenteTexto" style="color:#f3d5ff;font-weight:bold;">Patente: Trainee de Stream 🌱</div>
-        <div class="placar">
-            <div><span id="minPlacar">0</span><small>Minutos (Semana)</small></div>
-            <div><span id="checPlacar">0</span><small>Checagens</small></div>
-        </div>
-        <button id="wakeBtn">Ativar Modo Tela Acesa</button>
-        <div id="statusWake" class="status">Tela: Normal</div>
-        <button id="timerBtn" class="btn-sec">Iniciar Lembrete Manual (30 min)</button>
-        <button id="testarBtn" class="btn-sec">🔊 Testar Voz do Tabitru</button>
-
-        <div id="timerDisplay" class="status">Apito manual em espera</div>
-        <button id="shareBtn" style="margin-top:12px;">📲 Compartilhar Súmula & Pódio</button>
-        <hr style="border-color:rgba(199,125,255,0.3);margin:15px 0;">
-        <p style="font-size:12px;color:#e0aaff;">Vai trocar de celular? Salve seu Passaporte de Backup:</p>
-        <button id="gerarBackupBtn" class="btn-sec">💾 Copiar Passaporte de Backup</button>
-        <div class="input-row">
-            <input type="text" id="backupInput" placeholder="Colar Passaporte salvo">
-            <button id="restaurarBackupBtn">Restaurar</button>
-        </div>
-    </div>
-
-    <div class="card checklist">
-        <h3>📋 Regras de Jogo (Anti-Filtro)</h3>
-        <label><input type="checkbox" class="regra"> Volume do app acima de 50%</label>
-        <label><input type="checkbox" class="regra"> Modo Aleatório (modo aleatório) DESATIVADO</label>
-        <label><input type="checkbox" class="regra"> Repetir (Loop) DESATIVADO</label>
-        <label><input type="checkbox" class="regra"> Sem VPN ativada</label>
-        <label><input type="checkbox" class="regra"> Interagindo como humano (sem bots)</label>
     </div>
 
     <footer>Feito por Andreyna Teixeira 💜 AT Tabitru</footer>
 </div>
 
 <div id="areaImpressao"></div>
+<script>
+function trocarAba(idAba, botaoClicado) {
+    document.querySelectorAll('.tab-content').forEach(aba => aba.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.getElementById(idAba).classList.add('active');
+    botaoClicado.classList.add('active');
+}
+</script>
 <script src="script.js"></script>
 </body>
 </html>
