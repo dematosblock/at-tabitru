@@ -283,38 +283,28 @@ let streamMidia = null;
 let audioCtxMonitor = null;
 let workerMonitor = null;
 let falandoAlerta = false;
-let inicioVigiliaReal = parseInt(localStorage.getItem('t_vigilia_inicio')) || null;
-let minutosContadosNaSessao = parseInt(localStorage.getItem('t_vigilia_contados')) || 0;
 
-// Detecta celular
+// Detecta se é celular e exibe aviso amigável de "Em Construção"
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 if (isMobile) {
     const btnAba = document.getElementById('vigiarAbaBtn');
     const btnMic = document.getElementById('vigiarMicBtn');
     const statusEl = document.getElementById('monitorStatus');
-    if (btnAba) btnAba.style.display = 'none';
-    if (btnMic) btnMic.innerHTML = '📱 Iniciar Vigília no Celular (Modo Trabalho)';
-    if (statusEl && !inicioVigiliaReal) {
-        statusEl.innerHTML = '📱 <strong>Modo Celular:</strong> Clique no botão acima, dê play no seu app de música e pode sair do navegador ou bloquear a tela.';
-    }
-}
 
-// Mantém o processo vivo sem brigar com o YouTube Music / Spotify pelo canal de som
-function iniciarAncoraAudioContext() {
-    try {
-        if (!audioCtxMonitor) {
-            audioCtxMonitor = new (window.AudioContext || window.webkitAudioContext)();
-        }
-        if (audioCtxMonitor.state === 'suspended') {
-            audioCtxMonitor.resume();
-        }
-        const osc = audioCtxMonitor.createOscillator();
-        const ganho = audioCtxMonitor.createGain();
-        ganho.gain.value = 0.0001; // Praticamente zero, não corta o YT Music
-        osc.connect(ganho);
-        ganho.connect(audioCtxMonitor.destination);
-        osc.start();
-    } catch (e) {}
+    if (btnAba) btnAba.style.display = 'none';
+    if (btnMic) {
+        btnMic.innerHTML = '🚧 Vigília Automática no Celular (Em Construção)';
+        btnMic.style.opacity = '0.75';
+    }
+    if (statusEl) {
+        statusEl.innerHTML = `
+            <div style="text-align:left; font-size:0.9em; line-height:1.4; margin-top:6px;">
+                🚧 <strong>Modo Celular em Construção!</strong><br>
+                Estamos calibrando o sensor mobile para não cortar sua música nem apitar de madrugada.<br>
+                💻 <b>Por enquanto:</b> A vigília automática funciona 100% pelo <b>computador (Web)</b>, e você já pode usar o álbum, pódio, mutirão e súmula aqui no celular!
+            </div>
+        `;
+    }
 }
 
 function encerrarVigilia() {
@@ -322,46 +312,14 @@ function encerrarVigilia() {
     if (streamMidia) { streamMidia.getTracks().forEach(t => t.stop()); streamMidia = null; }
     if (audioCtxMonitor) { audioCtxMonitor.close().catch(() => {}); audioCtxMonitor = null; }
     falandoAlerta = false;
-    inicioVigiliaReal = null;
-    minutosContadosNaSessao = 0;
-    localStorage.removeItem('t_vigilia_inicio');
-    localStorage.removeItem('t_vigilia_contados');
     document.getElementById('pararVigiliaBtn').style.display = 'none';
-    document.getElementById('monitorStatus').textContent = 'Status: Vigilância encerrada';
+    if (!isMobile) {
+        document.getElementById('monitorStatus').textContent = 'Status: Vigilância encerrada';
+    }
 }
 document.getElementById('pararVigiliaBtn').onclick = encerrarVigilia;
 
-// Calcula os minutos reais pelo relógio do celular (mesmo se o navegador dormir em segundo plano!)
-function sincronizarTempoReal() {
-    if (!inicioVigiliaReal) return;
-    const agora = Date.now();
-    const minutosTotaisPassados = Math.floor((agora - inicioVigiliaReal) / 60000);
-    if (minutosTotaisPassados > minutosContadosNaSessao) {
-        const novosMinutos = minutosTotaisPassados - minutosContadosNaSessao;
-        min += novosMinutos;
-        totalHistorico += novosMinutos;
-        minutosContadosNaSessao = minutosTotaisPassados;
-        localStorage.setItem('t_vigilia_contados', minutosContadosNaSessao);
-        upPlacar();
-    }
-}
-
-// Se o celular fechou ou congelou a aba enquanto você estava no YT Music, retoma automático ao abrir!
-if (inicioVigiliaReal) {
-    sincronizarTempoReal();
-    document.getElementById('pararVigiliaBtn').style.display = 'block';
-    document.getElementById('monitorStatus').innerHTML = `🟢 <strong>Vigília Retomada (${minutosContadosNaSessao} min)</strong><br>Seus minutos em segundo plano foram salvos!`;
-}
-
-document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && inicioVigiliaReal) {
-        sincronizarTempoReal();
-        iniciarAncoraAudioContext();
-    }
-});
-
-// MODO PC: Analisa o som real da aba ou microfone
-async function iniciarAnaliseDeSomPC(stream, modoTexto) {
+async function iniciarAnaliseDeSom(stream, modoTexto, isMicrofone = false) {
     streamMidia = stream;
     audioCtxMonitor = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtxMonitor.state === 'suspended') await audioCtxMonitor.resume();
@@ -375,11 +333,9 @@ async function iniciarAnaliseDeSomPC(stream, modoTexto) {
 
     let inicioSilencio = null;
     let ultimoApito = 0;
+    let ultimoMinuto = Date.now();
     const inicioVigilia = Date.now();
-    inicioVigiliaReal = Date.now();
-    minutosContadosNaSessao = 0;
-    localStorage.setItem('t_vigilia_inicio', inicioVigiliaReal);
-    localStorage.setItem('t_vigilia_contados', '0');
+    const limiteVolume = isMicrofone ? 3.0 : 1.5;
 
     document.getElementById('pararVigiliaBtn').style.display = 'block';
 
@@ -399,15 +355,20 @@ async function iniciarAnaliseDeSomPC(stream, modoTexto) {
         const volumeMedio = dadosSom.reduce((a, b) => a + b, 0) / dadosSom.length;
         const nivelVisual = Math.round(volumeMedio);
 
-        if (volumeMedio > 1.5) {
+        if (volumeMedio > limiteVolume) {
             inicioSilencio = null;
             ultimoApito = 0;
-            sincronizarTempoReal();
-            document.getElementById('monitorStatus').textContent = `Status: 🎵 Som ativo (${modoTexto} | Nível: ${nivelVisual}) • ${minutosContadosNaSessao} min nesta sessão`;
+            document.getElementById('monitorStatus').textContent = `Status: 🎵 Som ativo (${modoTexto} | Nível: ${nivelVisual}) • Contando stream...`;
+            if (agora - ultimoMinuto >= 60000) {
+                min++;
+                totalHistorico++;
+                ultimoMinuto = agora;
+                upPlacar();
+            }
         } else {
             if (!inicioSilencio) inicioSilencio = agora;
             const segSilencio = ((agora - inicioSilencio) / 1000).toFixed(1);
-            document.getElementById('monitorStatus').textContent = `Status: ⏸️ Silêncio (${segSilencio}s)...`;
+            document.getElementById('monitorStatus').textContent = `Status: ⏸️ Silêncio (${segSilencio}s | Nível: ${nivelVisual})...`;
 
             if (agora - inicioSilencio >= 2000 && agora - ultimoApito >= 12000) {
                 ultimoApito = agora;
@@ -422,8 +383,9 @@ async function iniciarAnaliseDeSomPC(stream, modoTexto) {
     stream.getTracks()[0].onended = encerrarVigilia;
 }
 
-// Botão Vigiar Aba (PC)
+// Botão 1: Vigiar Aba (PC)
 document.getElementById('vigiarAbaBtn').onclick = async () => {
+    if (isMobile) return;
     voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
     try {
         encerrarVigilia();
@@ -433,55 +395,31 @@ document.getElementById('vigiarAbaBtn').onclick = async () => {
             alert("⚠️ Marque a caixinha 'Compartilhar áudio da guia' para o Tabitru ouvir!");
             return;
         }
-        await iniciarAnaliseDeSomPC(stream, 'Aba Navegador');
+        await iniciarAnaliseDeSom(stream, 'Aba Navegador', false);
     } catch (e) {
-        alert("💻 Use este botão no computador para vigiar a aba do YouTube Music ou Spotify Web.");
+        document.getElementById('monitorStatus').textContent = 'Status: Seleção cancelada';
     }
 };
 
-// Botão Celular (Modo Trabalho / Segundo Plano Real) ou Microfone no PC
+// Botão 2: Microfone (PC) ou Aviso Em Construção (Celular)
 document.getElementById('vigiarMicBtn').onclick = async () => {
-    encerrarVigilia();
-
     if (isMobile) {
-        // Não chama voz.play() aqui para NÃO pausar o YouTube Music / Spotify!
-        iniciarAncoraAudioContext();
-        if ('wakeLock' in navigator) navigator.wakeLock.request('screen').catch(() => {});
-
-        inicioVigiliaReal = Date.now();
-        minutosContadosNaSessao = 0;
-        localStorage.setItem('t_vigilia_inicio', inicioVigiliaReal);
-        localStorage.setItem('t_vigilia_contados', '0');
-        let ultimoCheck = Date.now();
-
-        document.getElementById('pararVigiliaBtn').style.display = 'block';
-        document.getElementById('monitorStatus').innerHTML = '🟢 <strong>Vigília Ativa no Celular!</strong><br>Sua música continua tocando! Pode bloquear a tela.';
-
-        const blobWorker = new Blob([`setInterval(() => postMessage(1), 1000);`], { type: 'application/javascript' });
-        workerMonitor = new Worker(URL.createObjectURL(blobWorker));
-
-        workerMonitor.onmessage = () => {
-            const agora = Date.now();
-            sincronizarTempoReal();
-            document.getElementById('monitorStatus').innerHTML = `🟢 <strong>Vigília Ativa (${minutosContadosNaSessao} min)</strong><br>Pode ouvir sua música e bloquear a tela. Próximo alerta em ${25 - (minutosContadosNaSessao % 25)} min.`;
-
-            if (agora - ultimoCheck >= 25 * 60000) {
-                ultimoCheck = agora;
-                tocarSom();
-                if (navigator.vibrate) navigator.vibrate([400, 200, 400]);
-            }
-        };
+        alert("🚧 A vigília automática no celular está em construção!\n\nPor enquanto, use o AT Tabitru no computador para monitoramento automático, ou aproveite o Álbum, Pódio e Mutirão por aqui! 💜");
         return;
     }
 
-    // No PC, destrava o alerta e usa o microfone para caixa de som externa
     voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
     try {
+        encerrarVigilia();
         const stream = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+            audio: {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false
+            }
         });
-        await iniciarAnaliseDeSomPC(stream, 'Microfone PC');
+        await iniciarAnaliseDeSom(stream, 'Alto-falante PC', true);
     } catch (e) {
-        alert("⚠️ Permissão do microfone negada no computador.");
+        alert("⚠️ Permissão do microfone negada! Libere o microfone nas configurações do navegador.");
     }
 };
