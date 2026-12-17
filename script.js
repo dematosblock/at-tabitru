@@ -441,10 +441,10 @@ document.getElementById('vigiarAbaBtn').onclick = async () => {
 
 // Botão Celular (Modo Trabalho / Segundo Plano Real) ou Microfone no PC
 document.getElementById('vigiarMicBtn').onclick = async () => {
-    voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
     encerrarVigilia();
 
     if (isMobile) {
+        // Não chama voz.play() aqui para NÃO pausar o YouTube Music / Spotify!
         iniciarAncoraAudioContext();
         if ('wakeLock' in navigator) navigator.wakeLock.request('screen').catch(() => {});
 
@@ -455,7 +455,7 @@ document.getElementById('vigiarMicBtn').onclick = async () => {
         let ultimoCheck = Date.now();
 
         document.getElementById('pararVigiliaBtn').style.display = 'block';
-        document.getElementById('monitorStatus').innerHTML = '🟢 <strong>Vigília Ativa no Celular!</strong><br>Pode sair do navegador, abrir o YT Music/Spotify e bloquear a tela. Seus minutos ficam salvos!';
+        document.getElementById('monitorStatus').innerHTML = '🟢 <strong>Vigília Ativa no Celular!</strong><br>Sua música continua tocando! Pode bloquear a tela.';
 
         const blobWorker = new Blob([`setInterval(() => postMessage(1), 1000);`], { type: 'application/javascript' });
         workerMonitor = new Worker(URL.createObjectURL(blobWorker));
@@ -474,7 +474,8 @@ document.getElementById('vigiarMicBtn').onclick = async () => {
         return;
     }
 
-    // No PC, usa o microfone para caixa de som externa
+    // No PC, destrava o alerta e usa o microfone para caixa de som externa
+    voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
     try {
         const stream = await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
