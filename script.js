@@ -1,6 +1,7 @@
 const CLIENT_ID = "COLE_SEU_CLIENT_ID_AQUI";
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 
+
 function getSemanaAtual() {
     const hoje = new Date();
     const dia = hoje.getDay() || 7;
@@ -283,58 +284,85 @@ document.getElementById('shareBtn').onclick = () => {
     else { navigator.clipboard.writeText(txt + " " + window.location.href); alert("📋 Súmula copiada!"); }
 };
 
-const SP_AUTH = "https://accounts.spotify.com/authorize";
-const SP_TOKEN = "https://accounts.spotify.com/api/token";
-const SP_PLAYER = "https://api.spotify.com/v1/me/player";
+let streamMidia = null;
+let audioCtxMonitor = null;
+let loopMonitor = null;
 
-document.getElementById('spotifyBtn').onclick = async () => {
-    if (CLIENT_ID === "COLE_SEU_CLIENT_ID_AQUI") { alert("⚽ Falta colocar o Client ID do Spotify no script.js!"); return; }
-    voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
-    const ver = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => ('0' + b.toString(16)).slice(-2)).join('');
-    localStorage.setItem('spotify_verifier', ver);
-    const dig = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ver));
-    const chal = btoa(String.fromCharCode(...new Uint8Array(dig))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    window.location.href = `${SP_AUTH}?client_id=${CLIENT_ID}&response_type=code&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&scope=user-read-playback-state&code_challenge_method=S256&code_challenge=${chal}`;
-};
+function encerrarVigilia() {
+    clearInterval(loopMonitor);
+    if (streamMidia) { streamMidia.getTracks().forEach(t => t.stop()); streamMidia = null; }
+    if (audioCtxMonitor) { audioCtxMonitor.close(); audioCtxMonitor = null; }
+    document.getElementById('pararVigiliaBtn').style.display = 'none';
+    document.getElementById('monitorStatus').textContent = 'Status: Vigilância encerrada';
+}
+document.getElementById('pararVigiliaBtn').onclick = encerrarVigilia;
 
-window.addEventListener('load', async () => {
-    const code = new URLSearchParams(window.location.search).get('code');
-    if (code && CLIENT_ID !== "COLE_SEU_CLIENT_ID_AQUI") {
-        const res = await fetch(SP_TOKEN, {
-            method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ client_id: CLIENT_ID, grant_type: 'authorization_code', code, redirect_uri: REDIRECT_URI, code_verifier: localStorage.getItem('spotify_verifier') })
-        });
-        const data = await res.json();
-        if (data.access_token) { window.history.replaceState({}, document.title, REDIRECT_URI); iniciarMonitor(data.access_token); }
-    }
-});
+function iniciarAnaliseDeSom(stream, modoTexto) {
+    streamMidia = stream;
+    audioCtxMonitor = new (window.AudioContext || window.webkitAudioContext)();
+    const fonte = audioCtxMonitor.createMediaStreamSource(stream);
+    const analisador = audioCtxMonitor.createAnalyser();
+    analisador.fftSize = 256;
+    fonte.connect(analisador);
+    const dadosSom = new Uint8Array(analisador.frequencyBinCount);
 
-function iniciarMonitor(token) {
-    document.getElementById('spotifyStatus').textContent = "Status: 🟢 Conectado! Monitorando...";
-    let tocando = false;
+    let segundosSilencio = 0;
     let segundosAtivos = 0;
+    let jaApitou = false;
+    document.getElementById('pararVigiliaBtn').style.display = 'block';
 
-    setInterval(async () => {
-        const res = await fetch(SP_PLAYER, { headers: { 'Authorization': 'Bearer ' + token } });
-        if (res.status === 204) {
-            document.getElementById('spotifyStatus').textContent = "Status: ⏸️ Nenhum player ativo";
-            if (tocando) { tocarSom(); tocando = false; }
-            return;
-        }
-        const p = await res.json();
-        if (p && p.is_playing) {
-            tocando = true;
-            segundosAtivos += 10;
+    loopMonitor = setInterval(() => {
+        analisador.getByteFrequencyData(dadosSom);
+        const volumeMedio = dadosSom.reduce((a, b) => a + b, 0) / dadosSom.length;
+
+        if (volumeMedio > 3) {
+            segundosSilencio = 0;
+            jaApitou = false;
+            segundosAtivos++;
+            document.getElementById('monitorStatus').textContent = `Status: 🎵 Som detectado (${modoTexto}) • Contando stream...`;
             if (segundosAtivos >= 60) {
                 min++;
                 totalHistorico++;
                 segundosAtivos = 0;
                 upPlacar();
             }
-            document.getElementById('spotifyStatus').textContent = `Status: 🎵 Tocando "${p.item.name}"`;
         } else {
-            document.getElementById('spotifyStatus').textContent = "Status: 🚨 PAUSADO! Aperte o play!";
-            if (tocando) { tocarSom(); tocando = false; }
+            segundosSilencio++;
+            document.getElementById('monitorStatus').textContent = `Status: ⏸️ Silêncio (${segundosSilencio}s)...`;
+            if (segundosSilencio >= 5 && !jaApitou) {
+                jaApitou = true;
+                tocarSom();
+                document.getElementById('monitorStatus').textContent = 'Status: 🚨 PAUSADO! Aperte o play!';
+            }
         }
-    }, 10000);
+    }, 1000);
+
+    stream.getTracks()[0].onended = encerrarVigilia;
 }
+
+document.getElementById('vigiarAbaBtn').onclick = async () => {
+    voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
+    try {
+        encerrarVigilia();
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        if (stream.getAudioTracks().length === 0) {
+            stream.getTracks().forEach(t => t.stop());
+            alert("⚠️ Você esqueceu de marcar a caixinha 'Compartilhar áudio da guia'! Tente novamente e marque o áudio.");
+            return;
+        }
+        iniciarAnaliseDeSom(stream, 'Aba Spotify');
+    } catch (e) {
+        document.getElementById('monitorStatus').textContent = 'Status: Seleção cancelada';
+    }
+};
+
+document.getElementById('vigiarMicBtn').onclick = async () => {
+    voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
+    try {
+        encerrarVigilia();
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        iniciarAnaliseDeSom(stream, 'Alto-falante');
+    } catch (e) {
+        alert("⚠️ Permissão do microfone negada! Libere o microfone nas configurações do navegador para o Tabitru ouvir o som.");
+    }
+};
