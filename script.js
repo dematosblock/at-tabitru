@@ -1,0 +1,340 @@
+const CLIENT_ID = "COLE_SEU_CLIENT_ID_AQUI";
+const REDIRECT_URI = window.location.origin + window.location.pathname;
+
+function getSemanaAtual() {
+    const hoje = new Date();
+    const dia = hoje.getDay() || 7;
+    hoje.setDate(hoje.getDate() - dia + 1);
+    return hoje.toISOString().slice(0, 10);
+}
+
+let min = parseInt(localStorage.getItem('t_min')) || 0;
+let totalHistorico = parseInt(localStorage.getItem('t_historico')) || min;
+let recordeSemanal = parseInt(localStorage.getItem('t_recorde')) || min;
+
+const semanaAtual = getSemanaAtual();
+if (localStorage.getItem('t_semana') && localStorage.getItem('t_semana') !== semanaAtual) {
+    min = 0;
+    localStorage.setItem('t_min', '0');
+    localStorage.setItem('t_liga', '[]');
+}
+localStorage.setItem('t_semana', semanaAtual);
+
+let tagUnica = localStorage.getItem('t_tag') || '#' + Math.floor(1000 + Math.random() * 9000);
+localStorage.setItem('t_tag', tagUnica);
+
+let apelido = localStorage.getItem('t_apelido') || 'ARMY ' + tagUnica;
+let chec = parseInt(localStorage.getItem('t_chec')) || 0;
+let pacotes = localStorage.getItem('t_pacotes') !== null ? parseInt(localStorage.getItem('t_pacotes')) : 1;
+let colecao = JSON.parse(localStorage.getItem('t_colecao')) || {};
+let ligaStream = JSON.parse(localStorage.getItem('t_liga')) || [];
+
+document.getElementById('apelidoInput').value = apelido.startsWith('ARMY #') ? '' : apelido.split(' #')[0];
+document.getElementById('salvarApelidoBtn').onclick = () => {
+    const val = document.getElementById('apelidoInput').value.trim().replace(/#\d+/, '');
+    if (val) {
+        apelido = `${val} ${tagUnica}`;
+        localStorage.setItem('t_apelido', apelido);
+        upPlacar();
+        alert(`💜 Registro oficial criado: ${apelido}`);
+    }
+};
+
+const listaCards = [];
+const grupos = [
+    { pasta: 'rm', pref: 'rm', nome: 'RM', emoji: '🐨', tipo: 'comum', max: 50 },
+    { pasta: 'jin', pref: 'jin', nome: 'Jin', emoji: '🐹', tipo: 'comum', max: 50 },
+    { pasta: 'suga', pref: 'suga', nome: 'SUGA', emoji: '🐱', tipo: 'comum', max: 50 },
+    { pasta: 'jhope', pref: 'jhope', nome: 'j-hope', emoji: '🐿️', tipo: 'comum', max: 50 },
+    { pasta: 'jimin', pref: 'jimin', nome: 'Jimin', emoji: '🐥', tipo: 'comum', max: 50 },
+    { pasta: 'v', pref: 'v', nome: 'V', emoji: '🐻', tipo: 'comum', max: 50 },
+    { pasta: 'jungkook', pref: 'jk', nome: 'Jungkook', emoji: '🐰', tipo: 'comum', max: 50 },
+    { pasta: 'ot7', pref: 'ot7', nome: 'OT7', emoji: '💜', tipo: 'comum', max: 50 },
+    { pasta: 'raros', pref: 'raro', nome: 'Raro Oficial', emoji: '✨', tipo: 'raro', max: 50 },
+    { pasta: 'supremo', pref: 'supremo', nome: '👑 Juiz Supremo', emoji: '🏆', tipo: 'supremo', max: 50 }
+];
+
+grupos.forEach(g => {
+    for (let i = 1; i <= g.max; i++) {
+        listaCards.push({
+            id: `${g.pref.toUpperCase()}_${i}`,
+            nome: `${g.nome} #${i}`,
+            emoji: g.emoji,
+            img: `cards/${g.pasta}/${g.pref} (${i}).jpg`,
+            tipo: g.tipo,
+            ativo: false
+        });
+    }
+});
+
+listaCards.forEach(c => {
+    const tester = new Image();
+    tester.onload = () => { c.ativo = true; renderAlbum(); };
+    tester.src = c.img;
+});
+
+const voz = document.getElementById('vozTabitru');
+function tocarSom() {
+    voz.currentTime = 0;
+    voz.play().catch(() => {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+        osc.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.35);
+    });
+}
+document.getElementById('testarBtn').onclick = tocarSom;
+
+setInterval(() => {
+    const agora = new Date();
+    const m = agora.getMinutes(), s = agora.getSeconds();
+    const fMin = (m < 30 ? 29 - m : 59 - m), fSeg = 59 - s;
+    document.getElementById('mutiraoTimer').textContent = `${fMin < 10 ? '0' : ''}${fMin}:${fSeg < 10 ? '0' : ''}${fSeg}`;
+    if ((m === 0 || m === 30) && s === 0) document.getElementById('mutiraoMsg').textContent = "⚽ APITO INICIAL! Dê play agora!";
+}, 1000);
+
+function atualizarPodio() {
+    const desafiosSolo = [
+        { nome: 'Trainee Bora', minutos: 30, icone: '🌱' },
+        { nome: 'Capitão Encara Era', minutos: 120, icone: '👑' },
+        { nome: 'Juiz Tabitru', minutos: 300, icone: '⚽' }
+    ];
+    const participantes = [{ nome: apelido + ' (Você)', minutos: min, icone: '💜', eu: true }, ...desafiosSolo, ...ligaStream];
+    const ord = participantes.sort((a, b) => b.minutos - a.minutos);
+    
+    const top3 = [ord[1], ord[0], ord[2]], cls = ['prata', 'ouro', 'bronze'], med = ['🥈 2º', '🥇 1º', '🥉 3º'];
+    const cont = document.getElementById('podioContainer');
+    cont.innerHTML = '';
+    top3.forEach((p, i) => {
+        if (p) cont.innerHTML += `<div class="degrau ${cls[i]}"><small>${med[i]}</small><span>${p.icone || '🎧'}</span><strong>${p.nome}<br>${p.minutos} min</strong></div>`;
+    });
+
+    const lista = document.getElementById('listaRanking');
+    lista.innerHTML = '';
+    ord.slice(3).forEach((p, idx) => {
+        const pos = idx + 4;
+        const dest = p.eu ? 'background:rgba(157,78,221,0.45);border:1px solid #e0aaff;font-weight:bold;' : 'background:rgba(15,8,26,0.45);';
+        lista.innerHTML += `<div style="${dest}padding:8px 12px;border-radius:10px;margin-top:6px;display:flex;justify-content:space-between;"><span>${pos}º ${p.icone || '🎧'} ${p.nome}</span><span>${p.minutos} min</span></div>`;
+    });
+}
+document.getElementById('gerarMinutosBtn').onclick = () => {
+    const cod = `LIGA-${encodeURIComponent(apelido)}-${min}`;
+    navigator.clipboard.writeText(cod);
+    alert(`📤 Bilhete de ${min} minutos copiado! Mande no grupo para entrar no Pódio das ARMYs!`);
+};
+
+document.getElementById('addRivalBtn').onclick = () => {
+    const partes = document.getElementById('rivalInput').value.trim().split('-');
+    if (partes.length === 3 && partes[0] === 'LIGA') {
+        const nomeRival = decodeURIComponent(partes[1]);
+        const minRival = parseInt(partes[2]) || 0;
+        const ex = ligaStream.find(r => r.nome === nomeRival);
+        if (ex) ex.minutos = minRival; else ligaStream.push({ nome: nomeRival, minutos: minRival });
+        localStorage.setItem('t_liga', JSON.stringify(ligaStream));
+        document.getElementById('rivalInput').value = '';
+        atualizarPodio();
+        alert(`🏅 ${nomeRival} (${minRival} min) entrou no seu Ranking!`);
+        return;
+    }
+    alert("❌ Código inválido!");
+};
+
+function renderAlbum() {
+    document.getElementById('pacotesQtd').textContent = pacotes;
+    const grid = document.getElementById('albumGrid');
+    const select = document.getElementById('selectTroca');
+    grid.innerHTML = '';
+    if (select) select.innerHTML = '<option value="">Escolha um card seu para enviar...</option>';
+
+    listaCards.filter(c => c.ativo).forEach(c => {
+        const q = colecao[c.id] || 0;
+        const div = document.createElement('div');
+        div.className = `photocard ${c.tipo === 'raro' ? 'raro' : ''} ${c.tipo === 'supremo' ? 'supremo' : ''} ${q === 0 ? 'bloqueado' : ''}`;
+        const alt = c.tipo === 'supremo' ? '110px' : '75px';
+        const midia = `<img src="${c.img}" style="width:100%;height:${alt};object-fit:cover;border-radius:6px;margin-bottom:4px;" onerror="this.style.display='none';this.nextElementSibling.style.display='block'"><span class="emoji" style="display:none">${c.emoji}</span>`;
+        div.innerHTML = `${q > 1 ? `<span class="qtd">x${q}</span>` : ''}${midia}<strong>${c.nome}</strong>`;
+        grid.appendChild(div);
+
+        if (select && q > 0 && c.tipo !== 'supremo') {
+            select.innerHTML += `<option value="${c.id}">${c.emoji} ${c.nome} (Você tem: ${q})</option>`;
+        }
+    });
+    localStorage.setItem('t_pacotes', pacotes);
+    localStorage.setItem('t_colecao', JSON.stringify(colecao));
+}
+
+document.getElementById('abrirPacoteBtn').onclick = () => {
+    if (pacotes <= 0) { alert("💜 Complete o checklist ou 30 min de stream para ganhar pacotes!"); return; }
+    const ativos = listaCards.filter(c => c.ativo);
+    if (ativos.length === 0) { alert("⏳ Carregando fotos do álbum, tente novamente em 1 segundo!"); return; }
+    pacotes--;
+    const raros = ativos.filter(c => c.tipo === 'raro');
+    const comuns = ativos.filter(c => c.tipo === 'comum');
+    const pool = (Math.random() < 0.20 && raros.length > 0) ? raros : (comuns.length > 0 ? comuns : raros);
+    const s = pool[Math.floor(Math.random() * pool.length)];
+    colecao[s.id] = (colecao[s.id] || 0) + 1;
+    document.getElementById('resultadoCard').textContent = `🎉 Tirou: ${s.emoji} ${s.nome}!`;
+    renderAlbum();
+};
+
+document.getElementById('imprimirBtn').onclick = () => {
+    const conq = listaCards.filter(c => c.ativo && (colecao[c.id] || 0) > 0);
+    if (conq.length === 0) { alert("Abra seu primeiro pacote antes de imprimir!"); return; }
+    const area = document.getElementById('areaImpressao');
+    area.innerHTML = `<h2>⚽💜 Photocards Oficiais de ${apelido} - AT Tabitru</h2>`;
+    conq.forEach(c => {
+        area.innerHTML += `<div class="par-impressao"><div class="face-card face-frente"><img src="${c.img}" onerror="this.outerHTML='<div style=font-size:50px>${c.emoji}<br><small style=font-size:14px>${c.nome}</small></div>'"></div><div class="face-card face-verso"><div style="font-size:28px;">⚽💜</div><strong style="font-size:16px;margin:8px 0;">AT TABITRU</strong><span style="font-size:12px;">${c.nome}</span><small style="font-size:9px;margin-top:15px;opacity:0.85;">Colecionador(a): ${apelido}<br>Stream Oficial Certificado</small></div></div>`;
+    });
+    window.print();
+};
+
+document.getElementById('gerarTrocaBtn').onclick = () => {
+    const idEscolhido = document.getElementById('selectTroca').value;
+    if (!idEscolhido || (colecao[idEscolhido] || 0) <= 0) {
+        alert("💜 Selecione na lista acima qual photocard seu você quer enviar!");
+        return;
+    }
+    const card = listaCards.find(c => c.id === idEscolhido);
+    colecao[idEscolhido]--;
+    renderAlbum();
+    const cod = `TABITRU-${card.id}-${Math.floor(100 + Math.random() * 900)}`;
+    navigator.clipboard.writeText(cod);
+    alert(`🔄 Código de envio copiado: ${cod}\nCard "${card.nome}" descontado do seu álbum. Mande o código para sua amiga!`);
+};
+
+document.getElementById('resgatarBtn').onclick = () => {
+    const p = document.getElementById('codigoInput').value.trim().toUpperCase().split('-');
+    if (p.length === 3 && p[0] === 'TABITRU') {
+        const card = listaCards.find(c => c.id === p[1] && c.tipo !== 'supremo');
+        if (card) { colecao[card.id] = (colecao[card.id] || 0) + 1; renderAlbum(); document.getElementById('codigoInput').value = ''; alert(`🎁 Recebeu: ${card.emoji} ${card.nome}!`); return; }
+    }
+    alert("❌ Código inválido!");
+};
+
+document.getElementById('gerarBackupBtn').onclick = () => {
+    const dados = btoa(JSON.stringify({ a: apelido, t: tagUnica, m: min, h: totalHistorico, r: recordeSemanal, c: chec, p: pacotes, col: colecao }));
+    navigator.clipboard.writeText(dados);
+    alert("💾 Passaporte copiado! Salve nas suas notas ou WhatsApp para nunca perder seus cards!");
+};
+
+document.getElementById('restaurarBackupBtn').onclick = () => {
+    try {
+        const d = JSON.parse(atob(document.getElementById('backupInput').value.trim()));
+        apelido = d.a; tagUnica = d.t || tagUnica; min = d.m || 0; totalHistorico = d.h || min; recordeSemanal = d.r || min; chec = d.c || 0; pacotes = d.p || 0; colecao = d.col || {};
+        localStorage.setItem('t_apelido', apelido); localStorage.setItem('t_tag', tagUnica);
+        document.getElementById('apelidoInput').value = apelido.startsWith('ARMY #') ? '' : apelido.split(' #')[0];
+        document.getElementById('backupInput').value = '';
+        upPlacar();
+        alert(`✅ Bem-vindo(a) de volta, ${apelido}! Progresso restaurado!`);
+    } catch (e) { alert("❌ Passaporte inválido!"); }
+};
+function upPlacar() {
+    if (min > recordeSemanal) recordeSemanal = min;
+    document.getElementById('minPlacar').textContent = min;
+    document.getElementById('checPlacar').textContent = chec;
+    document.getElementById('streamsValidos').textContent = Math.floor(min / 3);
+    document.getElementById('totalHistorico').textContent = totalHistorico;
+    document.getElementById('recordeSemanal').textContent = recordeSemanal;
+
+    let xp = min + (chec * 15);
+    let pat = xp >= 300 ? "Juiz Oficial do Tabitru ⚽💜" : xp >= 150 ? "Capitão Encara Era 👑" : xp >= 50 ? "Titular do Stream 🔥" : "Trainee de Stream 🌱";
+    document.getElementById('patenteTexto').textContent = `${apelido} • ${pat}`;
+
+    const supremosAtivos = listaCards.filter(c => c.ativo && c.tipo === 'supremo');
+    const jaTemSupremo = supremosAtivos.some(c => (colecao[c.id] || 0) > 0);
+    if (xp >= 300 && !jaTemSupremo && supremosAtivos.length > 0) {
+        const s = supremosAtivos[Math.floor(Math.random() * supremosAtivos.length)];
+        colecao[s.id] = 1;
+        alert(`👑 PARABÉNS! Você chegou ao TOPO e desbloqueou o ${s.nome}!`);
+    }
+    
+    localStorage.setItem('t_min', min); localStorage.setItem('t_chec', chec);
+    localStorage.setItem('t_historico', totalHistorico); localStorage.setItem('t_recorde', recordeSemanal);
+    renderAlbum();
+    atualizarPodio();
+}
+upPlacar();
+
+document.querySelectorAll('.regra').forEach(b => b.onchange = () => {
+    if (Array.from(document.querySelectorAll('.regra')).every(c => c.checked)) { chec++; pacotes++; upPlacar(); alert("💜 Jogo limpo! +1 Pacote de Photocard!"); }
+});
+
+document.getElementById('wakeBtn').onclick = async () => {
+    try { await navigator.wakeLock.request('screen'); document.getElementById('statusWake').textContent = 'Tela: 🟢 Bloqueada contra suspensão!'; }
+    catch (e) { document.getElementById('statusWake').textContent = 'Erro: ' + e.message; }
+};
+
+let tInt;
+document.getElementById('timerBtn').onclick = () => {
+    voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
+    clearInterval(tInt);
+    let seg = 1800;
+    tInt = setInterval(() => {
+        seg--;
+        if (seg % 60 === 0) { min++; totalHistorico++; upPlacar(); }
+        document.getElementById('timerDisplay').textContent = `⏳ Próximo alerta em ${Math.floor(seg/60)}:${seg%60<10?'0':''}${seg%60}`;
+        if (seg <= 0) { chec++; pacotes++; upPlacar(); tocarSom(); alert('⚽💜 Autoriza o Tabitru!'); seg = 1800; }
+    }, 1000);
+};
+
+document.getElementById('shareBtn').onclick = () => {
+    const txt = `⚽💜 Súmula de ${apelido} no AT Tabitru!\n⏱️ ${min} min ativos (${Math.floor(min/3)} streams válidos)\n🏆 ${document.getElementById('patenteTexto').textContent}\n\nAutoriza o Tabitru!`;
+    if (navigator.share) navigator.share({ title: 'AT Tabitru', text: txt, url: window.location.href });
+    else { navigator.clipboard.writeText(txt + " " + window.location.href); alert("📋 Súmula copiada!"); }
+};
+
+const SP_AUTH = "https://accounts.spotify.com/authorize";
+const SP_TOKEN = "https://accounts.spotify.com/api/token";
+const SP_PLAYER = "https://api.spotify.com/v1/me/player";
+
+document.getElementById('spotifyBtn').onclick = async () => {
+    if (CLIENT_ID === "COLE_SEU_CLIENT_ID_AQUI") { alert("⚽ Falta colocar o Client ID do Spotify no script.js!"); return; }
+    voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
+    const ver = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => ('0' + b.toString(16)).slice(-2)).join('');
+    localStorage.setItem('spotify_verifier', ver);
+    const dig = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ver));
+    const chal = btoa(String.fromCharCode(...new Uint8Array(dig))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    window.location.href = `${SP_AUTH}?client_id=${CLIENT_ID}&response_type=code&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&scope=user-read-playback-state&code_challenge_method=S256&code_challenge=${chal}`;
+};
+
+window.addEventListener('load', async () => {
+    const code = new URLSearchParams(window.location.search).get('code');
+    if (code && CLIENT_ID !== "COLE_SEU_CLIENT_ID_AQUI") {
+        const res = await fetch(SP_TOKEN, {
+            method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ client_id: CLIENT_ID, grant_type: 'authorization_code', code, redirect_uri: REDIRECT_URI, code_verifier: localStorage.getItem('spotify_verifier') })
+        });
+        const data = await res.json();
+        if (data.access_token) { window.history.replaceState({}, document.title, REDIRECT_URI); iniciarMonitor(data.access_token); }
+    }
+});
+
+function iniciarMonitor(token) {
+    document.getElementById('spotifyStatus').textContent = "Status: 🟢 Conectado! Monitorando...";
+    let tocando = false;
+    let segundosAtivos = 0;
+
+    setInterval(async () => {
+        const res = await fetch(SP_PLAYER, { headers: { 'Authorization': 'Bearer ' + token } });
+        if (res.status === 204) {
+            document.getElementById('spotifyStatus').textContent = "Status: ⏸️ Nenhum player ativo";
+            if (tocando) { tocarSom(); tocando = false; }
+            return;
+        }
+        const p = await res.json();
+        if (p && p.is_playing) {
+            tocando = true;
+            segundosAtivos += 10;
+            if (segundosAtivos >= 60) {
+                min++;
+                totalHistorico++;
+                segundosAtivos = 0;
+                upPlacar();
+            }
+            document.getElementById('spotifyStatus').textContent = `Status: 🎵 Tocando "${p.item.name}"`;
+        } else {
+            document.getElementById('spotifyStatus').textContent = "Status: 🚨 PAUSADO! Aperte o play!";
+            if (tocando) { tocarSom(); tocando = false; }
+        }
+    }, 10000);
+}
