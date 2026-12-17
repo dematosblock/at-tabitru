@@ -283,9 +283,8 @@ let streamMidia = null;
 let audioCtxMonitor = null;
 let workerMonitor = null;
 let falandoAlerta = false;
-let pulsoSegundoPlano = null;
-let inicioVigiliaReal = null;
-let minutosContadosNaSessao = 0;
+let inicioVigiliaReal = parseInt(localStorage.getItem('t_vigilia_inicio')) || null;
+let minutosContadosNaSessao = parseInt(localStorage.getItem('t_vigilia_contados')) || 0;
 
 // Detecta celular
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -295,85 +294,44 @@ if (isMobile) {
     const statusEl = document.getElementById('monitorStatus');
     if (btnAba) btnAba.style.display = 'none';
     if (btnMic) btnMic.innerHTML = '📱 Iniciar Vigília no Celular (Modo Trabalho)';
-    if (statusEl) {
-        statusEl.innerHTML = '📱 <strong>Modo Celular:</strong> Clique no botão acima, dê play no seu app de música e pode bloquear a tela.';
+    if (statusEl && !inicioVigiliaReal) {
+        statusEl.innerHTML = '📱 <strong>Modo Celular:</strong> Clique no botão acima, dê play no seu app de música e pode sair do navegador ou bloquear a tela.';
     }
 }
 
-// Gera um arquivo WAV válido de 1 segundo de silêncio real para travar o player na tela de bloqueio
-function criarWavValido() {
-    const sampleRate = 8000;
-    const numSamples = sampleRate; // 1 segundo
-    const buffer = new ArrayBuffer(44 + numSamples);
-    const view = new DataView(buffer);
-
-    const writeString = (offset, str) => {
-        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
-    };
-
-    writeString(0, 'RIFF');
-    view.setUint32(4, 36 + numSamples, true);
-    writeString(8, 'WAVE');
-    writeString(12, 'fmt ');
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 1, true);
-    view.setUint16(22, 1, true);
-    view.setUint32(24, sampleRate, true);
-    view.setUint32(28, sampleRate, true);
-    view.setUint16(32, 1, true);
-    view.setUint16(34, 8, true);
-    writeString(36, 'data');
-    view.setUint32(40, numSamples, true);
-
-    for (let i = 44; i < 44 + numSamples; i++) view.setUint8(i, 128); // 128 = silêncio em 8-bit PCM
-
-    const blob = new Blob([buffer], { type: 'audio/wav' });
-    return URL.createObjectURL(blob);
-}
-
-function iniciarAncoraSegundoPlano() {
-    if (!pulsoSegundoPlano) {
-        pulsoSegundoPlano = new Audio(criarWavValido());
-        pulsoSegundoPlano.loop = true;
-        // Se o app de música pausar o áudio silencioso, tenta retomar
-        pulsoSegundoPlano.onpause = () => {
-            if (workerMonitor) setTimeout(() => pulsoSegundoPlano.play().catch(() => {}), 1000);
-        };
-    }
-    pulsoSegundoPlano.play().catch(() => {});
-
-    if ('mediaSession' in navigator) {
-        navigator.mediaSession.metadata = new MediaMetadata({
-            title: '⚽💜 AT Tabitru • Vigília Ativa',
-            artist: 'Contando minutos de stream ARMY',
-            album: 'AT Tabitru'
-        });
-        navigator.mediaSession.setActionHandler('stop', encerrarVigilia);
-    }
-}
-
-function pararAncoraSegundoPlano() {
-    if (pulsoSegundoPlano) {
-        pulsoSegundoPlano.onpause = null;
-        pulsoSegundoPlano.pause();
-        pulsoSegundoPlano.currentTime = 0;
-    }
+// Mantém o processo vivo sem brigar com o YouTube Music / Spotify pelo canal de som
+function iniciarAncoraAudioContext() {
+    try {
+        if (!audioCtxMonitor) {
+            audioCtxMonitor = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtxMonitor.state === 'suspended') {
+            audioCtxMonitor.resume();
+        }
+        const osc = audioCtxMonitor.createOscillator();
+        const ganho = audioCtxMonitor.createGain();
+        ganho.gain.value = 0.0001; // Praticamente zero, não corta o YT Music
+        osc.connect(ganho);
+        ganho.connect(audioCtxMonitor.destination);
+        osc.start();
+    } catch (e) {}
 }
 
 function encerrarVigilia() {
     if (workerMonitor) { workerMonitor.terminate(); workerMonitor = null; }
     if (streamMidia) { streamMidia.getTracks().forEach(t => t.stop()); streamMidia = null; }
-    if (audioCtxMonitor) { audioCtxMonitor.close(); audioCtxMonitor = null; }
-    pararAncoraSegundoPlano();
+    if (audioCtxMonitor) { audioCtxMonitor.close().catch(() => {}); audioCtxMonitor = null; }
     falandoAlerta = false;
     inicioVigiliaReal = null;
     minutosContadosNaSessao = 0;
+    localStorage.removeItem('t_vigilia_inicio');
+    localStorage.removeItem('t_vigilia_contados');
     document.getElementById('pararVigiliaBtn').style.display = 'none';
     document.getElementById('monitorStatus').textContent = 'Status: Vigilância encerrada';
 }
 document.getElementById('pararVigiliaBtn').onclick = encerrarVigilia;
 
-// Sincroniza os minutos pelo relógio real sempre que a tela acender ou voltar pro navegador
+// Calcula os minutos reais pelo relógio do celular (mesmo se o navegador dormir em segundo plano!)
 function sincronizarTempoReal() {
     if (!inicioVigiliaReal) return;
     const agora = Date.now();
@@ -383,16 +341,22 @@ function sincronizarTempoReal() {
         min += novosMinutos;
         totalHistorico += novosMinutos;
         minutosContadosNaSessao = minutosTotaisPassados;
+        localStorage.setItem('t_vigilia_contados', minutosContadosNaSessao);
         upPlacar();
     }
+}
+
+// Se o celular fechou ou congelou a aba enquanto você estava no YT Music, retoma automático ao abrir!
+if (inicioVigiliaReal) {
+    sincronizarTempoReal();
+    document.getElementById('pararVigiliaBtn').style.display = 'block';
+    document.getElementById('monitorStatus').innerHTML = `🟢 <strong>Vigília Retomada (${minutosContadosNaSessao} min)</strong><br>Seus minutos em segundo plano foram salvos!`;
 }
 
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden && inicioVigiliaReal) {
         sincronizarTempoReal();
-        if (pulsoSegundoPlano && pulsoSegundoPlano.paused) {
-            pulsoSegundoPlano.play().catch(() => {});
-        }
+        iniciarAncoraAudioContext();
     }
 });
 
@@ -414,6 +378,8 @@ async function iniciarAnaliseDeSomPC(stream, modoTexto) {
     const inicioVigilia = Date.now();
     inicioVigiliaReal = Date.now();
     minutosContadosNaSessao = 0;
+    localStorage.setItem('t_vigilia_inicio', inicioVigiliaReal);
+    localStorage.setItem('t_vigilia_contados', '0');
 
     document.getElementById('pararVigiliaBtn').style.display = 'block';
 
@@ -479,15 +445,17 @@ document.getElementById('vigiarMicBtn').onclick = async () => {
     encerrarVigilia();
 
     if (isMobile) {
-        iniciarAncoraSegundoPlano();
+        iniciarAncoraAudioContext();
         if ('wakeLock' in navigator) navigator.wakeLock.request('screen').catch(() => {});
 
         inicioVigiliaReal = Date.now();
         minutosContadosNaSessao = 0;
+        localStorage.setItem('t_vigilia_inicio', inicioVigiliaReal);
+        localStorage.setItem('t_vigilia_contados', '0');
         let ultimoCheck = Date.now();
 
         document.getElementById('pararVigiliaBtn').style.display = 'block';
-        document.getElementById('monitorStatus').innerHTML = '🟢 <strong>Vigília Ativa no Celular!</strong><br>Pode abrir o YT Music/Spotify e bloquear a tela. Apito de checagem a cada 25 min.';
+        document.getElementById('monitorStatus').innerHTML = '🟢 <strong>Vigília Ativa no Celular!</strong><br>Pode sair do navegador, abrir o YT Music/Spotify e bloquear a tela. Seus minutos ficam salvos!';
 
         const blobWorker = new Blob([`setInterval(() => postMessage(1), 1000);`], { type: 'application/javascript' });
         workerMonitor = new Worker(URL.createObjectURL(blobWorker));
@@ -495,7 +463,7 @@ document.getElementById('vigiarMicBtn').onclick = async () => {
         workerMonitor.onmessage = () => {
             const agora = Date.now();
             sincronizarTempoReal();
-            document.getElementById('monitorStatus').innerHTML = `🟢 <strong>Vigília Ativa (${minutosContadosNaSessao} min)</strong><br>Rodando em segundo plano. Próximo apito em ${25 - (minutosContadosNaSessao % 25)} min.`;
+            document.getElementById('monitorStatus').innerHTML = `🟢 <strong>Vigília Ativa (${minutosContadosNaSessao} min)</strong><br>Pode ouvir sua música e bloquear a tela. Próximo alerta em ${25 - (minutosContadosNaSessao % 25)} min.`;
 
             if (agora - ultimoCheck >= 25 * 60000) {
                 ultimoCheck = agora;
@@ -506,7 +474,7 @@ document.getElementById('vigiarMicBtn').onclick = async () => {
         return;
     }
 
-    // No PC, se clicar no segundo botão, usa o microfone para caixa de som externa
+    // No PC, usa o microfone para caixa de som externa
     try {
         const stream = await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
