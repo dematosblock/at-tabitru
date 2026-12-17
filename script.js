@@ -283,46 +283,78 @@ let streamMidia = null;
 let audioCtxMonitor = null;
 let workerMonitor = null;
 let falandoAlerta = false;
-let modoSegundoPlanoCelular = false;
 let pulsoSegundoPlano = null;
+let inicioVigiliaReal = null;
+let minutosContadosNaSessao = 0;
 
-// Detecta se é celular para adaptar botões e mensagens automaticamente
+// Detecta celular
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 if (isMobile) {
     const btnAba = document.getElementById('vigiarAbaBtn');
     const btnMic = document.getElementById('vigiarMicBtn');
     const statusEl = document.getElementById('monitorStatus');
     if (btnAba) btnAba.style.display = 'none';
-    if (btnMic) btnMic.innerHTML = '📱 Iniciar Vigília no Celular (Tela Bloqueada / Trabalho)';
+    if (btnMic) btnMic.innerHTML = '📱 Iniciar Vigília no Celular (Modo Trabalho)';
     if (statusEl) {
-        statusEl.innerHTML = '📱 <strong>Modo Celular:</strong> Ative a vigília, abra seu app de música e bloqueie a tela. O Tabitru continua contando e apita a cada 25 min no fone para checar o stream!';
+        statusEl.innerHTML = '📱 <strong>Modo Celular:</strong> Clique no botão acima, dê play no seu app de música e pode bloquear a tela.';
     }
 }
 
-// Cria um pulso de áudio silencioso (WAV em memória) que impede o celular de dormir em segundo plano
+// Gera um arquivo WAV válido de 1 segundo de silêncio real para travar o player na tela de bloqueio
+function criarWavValido() {
+    const sampleRate = 8000;
+    const numSamples = sampleRate; // 1 segundo
+    const buffer = new ArrayBuffer(44 + numSamples);
+    const view = new DataView(buffer);
+
+    const writeString = (offset, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    };
+
+    writeString(0, 'RIFF');
+    view.setUint32(4, 36 + numSamples, true);
+    writeString(8, 'WAVE');
+    writeString(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate, true);
+    view.setUint16(32, 1, true);
+    view.setUint16(34, 8, true);
+    writeString(36, 'data');
+    view.setUint32(40, numSamples, true);
+
+    for (let i = 44; i < 44 + numSamples; i++) view.setUint8(i, 128); // 128 = silêncio em 8-bit PCM
+
+    const blob = new Blob([buffer], { type: 'audio/wav' });
+    return URL.createObjectURL(blob);
+}
+
 function iniciarAncoraSegundoPlano() {
     if (!pulsoSegundoPlano) {
-        // WAV válido de 1 segundo de silêncio absoluto
-        const wavSilencio = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
-        pulsoSegundoPlano = new Audio(wavSilencio);
+        pulsoSegundoPlano = new Audio(criarWavValido());
         pulsoSegundoPlano.loop = true;
+        // Se o app de música pausar o áudio silencioso, tenta retomar
+        pulsoSegundoPlano.onpause = () => {
+            if (workerMonitor) setTimeout(() => pulsoSegundoPlano.play().catch(() => {}), 1000);
+        };
     }
     pulsoSegundoPlano.play().catch(() => {});
 
-    // Cria o controle fixo na tela de bloqueio do celular
     if ('mediaSession' in navigator) {
         navigator.mediaSession.metadata = new MediaMetadata({
             title: '⚽💜 AT Tabitru • Vigília Ativa',
-            artist: 'Contando minutos & apitando no fone',
-            album: 'Stream Oficial ARMY'
+            artist: 'Contando minutos de stream ARMY',
+            album: 'AT Tabitru'
         });
-        navigator.mediaSession.setActionHandler('pause', encerrarVigilia);
         navigator.mediaSession.setActionHandler('stop', encerrarVigilia);
     }
 }
 
 function pararAncoraSegundoPlano() {
     if (pulsoSegundoPlano) {
+        pulsoSegundoPlano.onpause = null;
         pulsoSegundoPlano.pause();
         pulsoSegundoPlano.currentTime = 0;
     }
@@ -334,40 +366,41 @@ function encerrarVigilia() {
     if (audioCtxMonitor) { audioCtxMonitor.close(); audioCtxMonitor = null; }
     pararAncoraSegundoPlano();
     falandoAlerta = false;
-    modoSegundoPlanoCelular = false;
+    inicioVigiliaReal = null;
+    minutosContadosNaSessao = 0;
     document.getElementById('pararVigiliaBtn').style.display = 'none';
     document.getElementById('monitorStatus').textContent = 'Status: Vigilância encerrada';
 }
 document.getElementById('pararVigiliaBtn').onclick = encerrarVigilia;
 
-// Controla quando a ARMY minimiza o navegador no celular para trabalhar ou abrir o YT Music/Spotify
-document.addEventListener('visibilitychange', async () => {
-    if (!workerMonitor) return;
-    if (document.hidden) {
-        modoSegundoPlanoCelular = true;
-    } else {
-        modoSegundoPlanoCelular = false;
-        if (audioCtxMonitor && audioCtxMonitor.state === 'suspended') {
-            await audioCtxMonitor.resume();
+// Sincroniza os minutos pelo relógio real sempre que a tela acender ou voltar pro navegador
+function sincronizarTempoReal() {
+    if (!inicioVigiliaReal) return;
+    const agora = Date.now();
+    const minutosTotaisPassados = Math.floor((agora - inicioVigiliaReal) / 60000);
+    if (minutosTotaisPassados > minutosContadosNaSessao) {
+        const novosMinutos = minutosTotaisPassados - minutosContadosNaSessao;
+        min += novosMinutos;
+        totalHistorico += novosMinutos;
+        minutosContadosNaSessao = minutosTotaisPassados;
+        upPlacar();
+    }
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && inicioVigiliaReal) {
+        sincronizarTempoReal();
+        if (pulsoSegundoPlano && pulsoSegundoPlano.paused) {
+            pulsoSegundoPlano.play().catch(() => {});
         }
     }
 });
 
-async function iniciarAnaliseDeSom(stream, modoTexto, isMicrofone = false) {
+// MODO PC: Analisa o som real da aba ou microfone
+async function iniciarAnaliseDeSomPC(stream, modoTexto) {
     streamMidia = stream;
     audioCtxMonitor = new (window.AudioContext || window.webkitAudioContext)();
-
-    if (audioCtxMonitor.state === 'suspended') {
-        await audioCtxMonitor.resume();
-    }
-
-    if (isMobile) {
-        iniciarAncoraSegundoPlano();
-    }
-
-    if ('wakeLock' in navigator) {
-        navigator.wakeLock.request('screen').catch(() => {});
-    }
+    if (audioCtxMonitor.state === 'suspended') await audioCtxMonitor.resume();
 
     const fonte = audioCtxMonitor.createMediaStreamSource(stream);
     const analisador = audioCtxMonitor.createAnalyser();
@@ -378,10 +411,9 @@ async function iniciarAnaliseDeSom(stream, modoTexto, isMicrofone = false) {
 
     let inicioSilencio = null;
     let ultimoApito = 0;
-    let ultimoMinuto = Date.now();
-    let ultimoCheckTrabalho = Date.now();
     const inicioVigilia = Date.now();
-    const limiteVolume = isMicrofone ? 3.0 : 1.5;
+    inicioVigiliaReal = Date.now();
+    minutosContadosNaSessao = 0;
 
     document.getElementById('pararVigiliaBtn').style.display = 'block';
 
@@ -390,28 +422,7 @@ async function iniciarAnaliseDeSom(stream, modoTexto, isMicrofone = false) {
 
     workerMonitor.onmessage = () => {
         if (falandoAlerta || !voz.paused) return;
-
         const agora = Date.now();
-
-        // MODO TRABALHO / TELA BLOQUEADA NO CELULAR
-        if (isMicrofone && modoSegundoPlanoCelular) {
-            inicioSilencio = null;
-            if (agora - ultimoMinuto >= 60000) {
-                min++;
-                totalHistorico++;
-                ultimoMinuto = agora;
-                upPlacar();
-            }
-            // A cada 25 minutos com a tela apagada, toca o apito no fone para lembrar de checar se a música não pausou
-            if (agora - ultimoCheckTrabalho >= 25 * 60000) {
-                ultimoCheckTrabalho = agora;
-                falandoAlerta = true;
-                tocarSom();
-                if (navigator.vibrate) navigator.vibrate([400, 200, 400]);
-                setTimeout(() => { falandoAlerta = false; }, 3500);
-            }
-            return;
-        }
 
         if (agora - inicioVigilia < 3000) {
             document.getElementById('monitorStatus').textContent = `Status: 🎧 Calibrando ${modoTexto}...`;
@@ -422,26 +433,20 @@ async function iniciarAnaliseDeSom(stream, modoTexto, isMicrofone = false) {
         const volumeMedio = dadosSom.reduce((a, b) => a + b, 0) / dadosSom.length;
         const nivelVisual = Math.round(volumeMedio);
 
-        if (volumeMedio > limiteVolume) {
+        if (volumeMedio > 1.5) {
             inicioSilencio = null;
             ultimoApito = 0;
-            document.getElementById('monitorStatus').textContent = `Status: 🎵 Som ativo (${modoTexto} | Nível: ${nivelVisual}) • Contando...`;
-            if (agora - ultimoMinuto >= 60000) {
-                min++;
-                totalHistorico++;
-                ultimoMinuto = agora;
-                upPlacar();
-            }
+            sincronizarTempoReal();
+            document.getElementById('monitorStatus').textContent = `Status: 🎵 Som ativo (${modoTexto} | Nível: ${nivelVisual}) • ${minutosContadosNaSessao} min nesta sessão`;
         } else {
             if (!inicioSilencio) inicioSilencio = agora;
             const segSilencio = ((agora - inicioSilencio) / 1000).toFixed(1);
-            document.getElementById('monitorStatus').textContent = `Status: ⏸️ Silêncio (${segSilencio}s | Nível: ${nivelVisual})...`;
+            document.getElementById('monitorStatus').textContent = `Status: ⏸️ Silêncio (${segSilencio}s)...`;
 
             if (agora - inicioSilencio >= 2000 && agora - ultimoApito >= 12000) {
                 ultimoApito = agora;
                 falandoAlerta = true;
                 tocarSom();
-                if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
                 document.getElementById('monitorStatus').textContent = 'Status: 🚨 PAUSADO! Aperte o play!';
                 setTimeout(() => { falandoAlerta = false; }, 3500);
             }
@@ -451,6 +456,7 @@ async function iniciarAnaliseDeSom(stream, modoTexto, isMicrofone = false) {
     stream.getTracks()[0].onended = encerrarVigilia;
 }
 
+// Botão Vigiar Aba (PC)
 document.getElementById('vigiarAbaBtn').onclick = async () => {
     voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
     try {
@@ -461,46 +467,52 @@ document.getElementById('vigiarAbaBtn').onclick = async () => {
             alert("⚠️ Marque a caixinha 'Compartilhar áudio da guia' para o Tabitru ouvir!");
             return;
         }
-        await iniciarAnaliseDeSom(stream, 'Aba Navegador', false);
+        await iniciarAnaliseDeSomPC(stream, 'Aba Navegador');
     } catch (e) {
-        alert("💻 O botão 'Vigiar Aba' funciona apenas no computador.\n\n📱 No celular, use o botão de Vigília no Celular!");
+        alert("💻 Use este botão no computador para vigiar a aba do YouTube Music ou Spotify Web.");
     }
 };
 
+// Botão Celular (Modo Trabalho / Segundo Plano Real) ou Microfone no PC
 document.getElementById('vigiarMicBtn').onclick = async () => {
     voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
-    try {
-        encerrarVigilia();
-        const stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false
+    encerrarVigilia();
+
+    if (isMobile) {
+        iniciarAncoraSegundoPlano();
+        if ('wakeLock' in navigator) navigator.wakeLock.request('screen').catch(() => {});
+
+        inicioVigiliaReal = Date.now();
+        minutosContadosNaSessao = 0;
+        let ultimoCheck = Date.now();
+
+        document.getElementById('pararVigiliaBtn').style.display = 'block';
+        document.getElementById('monitorStatus').innerHTML = '🟢 <strong>Vigília Ativa no Celular!</strong><br>Pode abrir o YT Music/Spotify e bloquear a tela. Apito de checagem a cada 25 min.';
+
+        const blobWorker = new Blob([`setInterval(() => postMessage(1), 1000);`], { type: 'application/javascript' });
+        workerMonitor = new Worker(URL.createObjectURL(blobWorker));
+
+        workerMonitor.onmessage = () => {
+            const agora = Date.now();
+            sincronizarTempoReal();
+            document.getElementById('monitorStatus').innerHTML = `🟢 <strong>Vigília Ativa (${minutosContadosNaSessao} min)</strong><br>Rodando em segundo plano. Próximo apito em ${25 - (minutosContadosNaSessao % 25)} min.`;
+
+            if (agora - ultimoCheck >= 25 * 60000) {
+                ultimoCheck = agora;
+                tocarSom();
+                if (navigator.vibrate) navigator.vibrate([400, 200, 400]);
             }
+        };
+        return;
+    }
+
+    // No PC, se clicar no segundo botão, usa o microfone para caixa de som externa
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
         });
-        await iniciarAnaliseDeSom(stream, isMobile ? 'Celular' : 'Alto-falante', true);
+        await iniciarAnaliseDeSomPC(stream, 'Microfone PC');
     } catch (e) {
-        // Mesmo se a ARMY negar o microfone no celular, permite rodar a vigília de segundo plano pelo timer!
-        if (isMobile) {
-            iniciarAncoraSegundoPlano();
-            document.getElementById('pararVigiliaBtn').style.display = 'block';
-            document.getElementById('monitorStatus').innerHTML = '📱 <strong>Vigília Modo Trabalho Ativa!</strong> Pode minimizar e bloquear a tela. O Tabitru apitará a cada 25 min no fone.';
-            
-            let ultimoMin = Date.now();
-            let ultimoCheck = Date.now();
-            const blobWorker = new Blob([`setInterval(() => postMessage(1), 1000);`], { type: 'application/javascript' });
-            workerMonitor = new Worker(URL.createObjectURL(blobWorker));
-            workerMonitor.onmessage = () => {
-                const agora = Date.now();
-                if (agora - ultimoMin >= 60000) { min++; totalHistorico++; ultimoMin = agora; upPlacar(); }
-                if (agora - ultimoCheck >= 25 * 60000) {
-                    ultimoCheck = agora;
-                    tocarSom();
-                    if (navigator.vibrate) navigator.vibrate([400, 200, 400]);
-                }
-            };
-        } else {
-            alert("⚠️ Permissão do microfone negada! Libere o microfone nas configurações do navegador.");
-        }
+        alert("⚠️ Permissão do microfone negada no computador.");
     }
 };
