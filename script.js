@@ -282,43 +282,150 @@ document.getElementById('shareBtn').onclick = () => {
 let streamMidia = null;
 let audioCtxMonitor = null;
 let workerMonitor = null;
+let falandoAlerta = false;
+let modoSegundoPlanoCelular = false;
+let pulsoSegundoPlano = null;
+
+// Detecta se é celular para adaptar botões e mensagens automaticamente
+const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+if (isMobile) {
+    const btnAba = document.getElementById('vigiarAbaBtn');
+    const btnMic = document.getElementById('vigiarMicBtn');
+    const statusEl = document.getElementById('monitorStatus');
+    if (btnAba) btnAba.style.display = 'none';
+    if (btnMic) btnMic.innerHTML = '📱 Iniciar Vigília no Celular (Tela Bloqueada / Trabalho)';
+    if (statusEl) {
+        statusEl.innerHTML = '📱 <strong>Modo Celular:</strong> Ative a vigília, abra seu app de música e bloqueie a tela. O Tabitru continua contando e apita a cada 25 min no fone para checar o stream!';
+    }
+}
+
+// Cria um pulso de áudio silencioso (WAV em memória) que impede o celular de dormir em segundo plano
+function iniciarAncoraSegundoPlano() {
+    if (!pulsoSegundoPlano) {
+        // WAV válido de 1 segundo de silêncio absoluto
+        const wavSilencio = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+        pulsoSegundoPlano = new Audio(wavSilencio);
+        pulsoSegundoPlano.loop = true;
+    }
+    pulsoSegundoPlano.play().catch(() => {});
+
+    // Cria o controle fixo na tela de bloqueio do celular
+    if ('mediaSession' in navigator) {
+        navigator.mediaSession.metadata = new MediaMetadata({
+            title: '⚽💜 AT Tabitru • Vigília Ativa',
+            artist: 'Contando minutos & apitando no fone',
+            album: 'Stream Oficial ARMY'
+        });
+        navigator.mediaSession.setActionHandler('pause', encerrarVigilia);
+        navigator.mediaSession.setActionHandler('stop', encerrarVigilia);
+    }
+}
+
+function pararAncoraSegundoPlano() {
+    if (pulsoSegundoPlano) {
+        pulsoSegundoPlano.pause();
+        pulsoSegundoPlano.currentTime = 0;
+    }
+}
 
 function encerrarVigilia() {
     if (workerMonitor) { workerMonitor.terminate(); workerMonitor = null; }
     if (streamMidia) { streamMidia.getTracks().forEach(t => t.stop()); streamMidia = null; }
     if (audioCtxMonitor) { audioCtxMonitor.close(); audioCtxMonitor = null; }
+    pararAncoraSegundoPlano();
+    falandoAlerta = false;
+    modoSegundoPlanoCelular = false;
     document.getElementById('pararVigiliaBtn').style.display = 'none';
     document.getElementById('monitorStatus').textContent = 'Status: Vigilância encerrada';
 }
 document.getElementById('pararVigiliaBtn').onclick = encerrarVigilia;
 
-function iniciarAnaliseDeSom(stream, modoTexto) {
+// Controla quando a ARMY minimiza o navegador no celular para trabalhar ou abrir o YT Music/Spotify
+document.addEventListener('visibilitychange', async () => {
+    if (!workerMonitor) return;
+    if (document.hidden) {
+        modoSegundoPlanoCelular = true;
+    } else {
+        modoSegundoPlanoCelular = false;
+        if (audioCtxMonitor && audioCtxMonitor.state === 'suspended') {
+            await audioCtxMonitor.resume();
+        }
+    }
+});
+
+async function iniciarAnaliseDeSom(stream, modoTexto, isMicrofone = false) {
     streamMidia = stream;
     audioCtxMonitor = new (window.AudioContext || window.webkitAudioContext)();
+
+    if (audioCtxMonitor.state === 'suspended') {
+        await audioCtxMonitor.resume();
+    }
+
+    if (isMobile) {
+        iniciarAncoraSegundoPlano();
+    }
+
+    if ('wakeLock' in navigator) {
+        navigator.wakeLock.request('screen').catch(() => {});
+    }
+
     const fonte = audioCtxMonitor.createMediaStreamSource(stream);
     const analisador = audioCtxMonitor.createAnalyser();
     analisador.fftSize = 256;
-    analisador.smoothingTimeConstant = 0.1;
+    analisador.smoothingTimeConstant = 0.2;
     fonte.connect(analisador);
     const dadosSom = new Uint8Array(analisador.frequencyBinCount);
 
     let inicioSilencio = null;
     let ultimoApito = 0;
     let ultimoMinuto = Date.now();
+    let ultimoCheckTrabalho = Date.now();
+    const inicioVigilia = Date.now();
+    const limiteVolume = isMicrofone ? 3.0 : 1.5;
+
     document.getElementById('pararVigiliaBtn').style.display = 'block';
 
     const blobWorker = new Blob([`setInterval(() => postMessage(1), 250);`], { type: 'application/javascript' });
     workerMonitor = new Worker(URL.createObjectURL(blobWorker));
 
     workerMonitor.onmessage = () => {
-        analisador.getByteFrequencyData(dadosSom);
-        const volumeMedio = dadosSom.reduce((a, b) => a + b, 0) / dadosSom.length;
+        if (falandoAlerta || !voz.paused) return;
+
         const agora = Date.now();
 
-        if (volumeMedio > 1.5) {
+        // MODO TRABALHO / TELA BLOQUEADA NO CELULAR
+        if (isMicrofone && modoSegundoPlanoCelular) {
+            inicioSilencio = null;
+            if (agora - ultimoMinuto >= 60000) {
+                min++;
+                totalHistorico++;
+                ultimoMinuto = agora;
+                upPlacar();
+            }
+            // A cada 25 minutos com a tela apagada, toca o apito no fone para lembrar de checar se a música não pausou
+            if (agora - ultimoCheckTrabalho >= 25 * 60000) {
+                ultimoCheckTrabalho = agora;
+                falandoAlerta = true;
+                tocarSom();
+                if (navigator.vibrate) navigator.vibrate([400, 200, 400]);
+                setTimeout(() => { falandoAlerta = false; }, 3500);
+            }
+            return;
+        }
+
+        if (agora - inicioVigilia < 3000) {
+            document.getElementById('monitorStatus').textContent = `Status: 🎧 Calibrando ${modoTexto}...`;
+            return;
+        }
+
+        analisador.getByteFrequencyData(dadosSom);
+        const volumeMedio = dadosSom.reduce((a, b) => a + b, 0) / dadosSom.length;
+        const nivelVisual = Math.round(volumeMedio);
+
+        if (volumeMedio > limiteVolume) {
             inicioSilencio = null;
             ultimoApito = 0;
-            document.getElementById('monitorStatus').textContent = `Status: 🎵 Som ativo (${modoTexto}) • Contando stream...`;
+            document.getElementById('monitorStatus').textContent = `Status: 🎵 Som ativo (${modoTexto} | Nível: ${nivelVisual}) • Contando...`;
             if (agora - ultimoMinuto >= 60000) {
                 min++;
                 totalHistorico++;
@@ -328,12 +435,15 @@ function iniciarAnaliseDeSom(stream, modoTexto) {
         } else {
             if (!inicioSilencio) inicioSilencio = agora;
             const segSilencio = ((agora - inicioSilencio) / 1000).toFixed(1);
-            document.getElementById('monitorStatus').textContent = `Status: ⏸️ Silêncio (${segSilencio}s)...`;
-            
-            if (agora - inicioSilencio >= 1500 && agora - ultimoApito >= 12000) {
+            document.getElementById('monitorStatus').textContent = `Status: ⏸️ Silêncio (${segSilencio}s | Nível: ${nivelVisual})...`;
+
+            if (agora - inicioSilencio >= 2000 && agora - ultimoApito >= 12000) {
                 ultimoApito = agora;
+                falandoAlerta = true;
                 tocarSom();
+                if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
                 document.getElementById('monitorStatus').textContent = 'Status: 🚨 PAUSADO! Aperte o play!';
+                setTimeout(() => { falandoAlerta = false; }, 3500);
             }
         }
     };
@@ -348,12 +458,12 @@ document.getElementById('vigiarAbaBtn').onclick = async () => {
         const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
         if (stream.getAudioTracks().length === 0) {
             stream.getTracks().forEach(t => t.stop());
-            alert("⚠️ Você esqueceu de marcar a caixinha 'Compartilhar áudio da guia'! Tente novamente e marque o áudio.");
+            alert("⚠️ Marque a caixinha 'Compartilhar áudio da guia' para o Tabitru ouvir!");
             return;
         }
-        iniciarAnaliseDeSom(stream, 'Aba Spotify');
+        await iniciarAnaliseDeSom(stream, 'Aba Navegador', false);
     } catch (e) {
-        document.getElementById('monitorStatus').textContent = 'Status: Seleção cancelada';
+        alert("💻 O botão 'Vigiar Aba' funciona apenas no computador.\n\n📱 No celular, use o botão de Vigília no Celular!");
     }
 };
 
@@ -361,9 +471,36 @@ document.getElementById('vigiarMicBtn').onclick = async () => {
     voz.play().then(() => { voz.pause(); voz.currentTime = 0; }).catch(() => {});
     try {
         encerrarVigilia();
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        iniciarAnaliseDeSom(stream, 'Alto-falante');
+        const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false
+            }
+        });
+        await iniciarAnaliseDeSom(stream, isMobile ? 'Celular' : 'Alto-falante', true);
     } catch (e) {
-        alert("⚠️ Permissão do microfone negada! Libere o microfone nas configurações do navegador para o Tabitru ouvir o som.");
+        // Mesmo se a ARMY negar o microfone no celular, permite rodar a vigília de segundo plano pelo timer!
+        if (isMobile) {
+            iniciarAncoraSegundoPlano();
+            document.getElementById('pararVigiliaBtn').style.display = 'block';
+            document.getElementById('monitorStatus').innerHTML = '📱 <strong>Vigília Modo Trabalho Ativa!</strong> Pode minimizar e bloquear a tela. O Tabitru apitará a cada 25 min no fone.';
+            
+            let ultimoMin = Date.now();
+            let ultimoCheck = Date.now();
+            const blobWorker = new Blob([`setInterval(() => postMessage(1), 1000);`], { type: 'application/javascript' });
+            workerMonitor = new Worker(URL.createObjectURL(blobWorker));
+            workerMonitor.onmessage = () => {
+                const agora = Date.now();
+                if (agora - ultimoMin >= 60000) { min++; totalHistorico++; ultimoMin = agora; upPlacar(); }
+                if (agora - ultimoCheck >= 25 * 60000) {
+                    ultimoCheck = agora;
+                    tocarSom();
+                    if (navigator.vibrate) navigator.vibrate([400, 200, 400]);
+                }
+            };
+        } else {
+            alert("⚠️ Permissão do microfone negada! Libere o microfone nas configurações do navegador.");
+        }
     }
 };
